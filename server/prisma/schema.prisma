@@ -1,0 +1,251 @@
+// Hire database schema.
+// Local development uses SQLite. To use PostgreSQL, change `provider` to
+// "postgresql", point DATABASE_URL at your database, delete the
+// prisma/migrations folder and run `npm run db:migrate`.
+// Money is stored as integers in minor units (cents).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum BookingStatus {
+  REQUESTED
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  PAID
+  IN_PROGRESS
+  COMPLETED
+  DISPUTED
+  RELEASED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  HELD
+  RELEASED
+  REFUNDED
+  FAILED
+}
+
+enum DisputeStatus {
+  OPEN
+  RESOLVED_REFUND
+  RESOLVED_RELEASE
+}
+
+model User {
+  id                String    @id @default(cuid())
+  name              String
+  email             String    @unique
+  passwordHash      String
+  role              Role      @default(USER)
+  avatarUrl         String?
+  phone             String?
+  location          String?
+  isBanned          Boolean   @default(false)
+  tokenVersion      Int       @default(0)
+  resetTokenHash    String?
+  resetTokenExpires DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  workerProfile       WorkerProfile?
+  clientConversations Conversation[] @relation("ClientConversations")
+  workerConversations Conversation[] @relation("WorkerConversations")
+  messages            Message[]
+  clientBookings      Booking[]      @relation("ClientBookings")
+  workerBookings      Booking[]      @relation("WorkerBookings")
+  reviewsWritten      Review[]       @relation("ReviewAuthor")
+  reviewsReceived     Review[]       @relation("ReviewTarget")
+  disputes            Dispute[]
+  notifications       Notification[]
+}
+
+model WorkerProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  headline        String
+  bio             String
+  categoryId      String
+  category        Category @relation(fields: [categoryId], references: [id])
+  hourlyRate      Int?
+  fixedRateFrom   Int?
+  experienceYears Int      @default(0)
+  location        String
+  availability    String?
+  skills          String   @default("")
+  isAvailable     Boolean  @default(true)
+  isVerified      Boolean  @default(false)
+  ratingAvg       Float    @default(0)
+  ratingCount     Int      @default(0)
+  payoutAccountId String?
+  payoutsEnabled  Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  specialities WorkerSpeciality[]
+  portfolio    PortfolioItem[]
+
+  @@index([categoryId])
+}
+
+model Category {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  slug        String  @unique
+  icon        String?
+  description String?
+
+  specialities Speciality[]
+  workers      WorkerProfile[]
+}
+
+model Speciality {
+  id         String   @id @default(cuid())
+  name       String
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  workers WorkerSpeciality[]
+
+  @@unique([categoryId, name])
+}
+
+model WorkerSpeciality {
+  workerProfileId String
+  specialityId    String
+  workerProfile   WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  speciality      Speciality    @relation(fields: [specialityId], references: [id], onDelete: Cascade)
+
+  @@id([workerProfileId, specialityId])
+}
+
+model PortfolioItem {
+  id              String        @id @default(cuid())
+  workerProfileId String
+  workerProfile   WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  title           String
+  description     String?
+  imageUrl        String
+  createdAt       DateTime      @default(now())
+}
+
+model Conversation {
+  id            String    @id @default(cuid())
+  clientId      String
+  workerId      String
+  client        User      @relation("ClientConversations", fields: [clientId], references: [id], onDelete: Cascade)
+  worker        User      @relation("WorkerConversations", fields: [workerId], references: [id], onDelete: Cascade)
+  lastMessageAt DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  messages      Message[]
+
+  @@unique([clientId, workerId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  body           String
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model Booking {
+  id            String        @id @default(cuid())
+  clientId      String
+  workerId      String
+  client        User          @relation("ClientBookings", fields: [clientId], references: [id])
+  worker        User          @relation("WorkerBookings", fields: [workerId], references: [id])
+  title         String
+  description   String
+  agreedPrice   Int
+  currency      String
+  scheduledDate DateTime?
+  status        BookingStatus @default(REQUESTED)
+  completedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  payment Payment?
+  reviews Review[]
+  dispute Dispute?
+
+  @@index([clientId])
+  @@index([workerId])
+}
+
+model Payment {
+  id                 String        @id @default(cuid())
+  bookingId          String        @unique
+  booking            Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amount             Int
+  platformFee        Int
+  currency           String
+  provider           String
+  providerSessionId  String?
+  providerPaymentId  String?
+  providerTransferId String?
+  status             PaymentStatus @default(PENDING)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  bookingId String
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  targetId  String
+  target    User     @relation("ReviewTarget", fields: [targetId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String
+  createdAt DateTime @default(now())
+
+  @@unique([bookingId, authorId])
+  @@index([targetId])
+}
+
+model Dispute {
+  id          String        @id @default(cuid())
+  bookingId   String        @unique
+  booking     Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  openedById  String
+  openedBy    User          @relation(fields: [openedById], references: [id], onDelete: Cascade)
+  reason      String
+  status      DisputeStatus @default(OPEN)
+  resolution  String?
+  createdAt   DateTime      @default(now())
+  resolvedAt  DateTime?
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message   String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
+}
